@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -20,7 +21,7 @@ type PostgresStorage struct {
 	pool *pgxpool.Pool
 }
 
-func NewPostgresStorage(ctx context.Context, dsn string) (*PostgresStorage, error) {
+func NewPostgresStorage(ctx context.Context, dsn string, migrateOnStart bool) (*PostgresStorage, error) {
 	poolConfig, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse pool config: %w", err)
@@ -34,9 +35,11 @@ func NewPostgresStorage(ctx context.Context, dsn string) (*PostgresStorage, erro
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	if err := Migrate(ctx, dsn); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
+	if migrateOnStart {
+		if err := Migrate(ctx, dsn); err != nil {
+			pool.Close()
+			return nil, fmt.Errorf("migrate: %w", err)
+		}
 	}
 	return &PostgresStorage{pool: pool}, nil
 }
@@ -69,6 +72,9 @@ func (s *PostgresStorage) Create(ctx context.Context, avatar *models.Avatar) err
 }
 
 func (s *PostgresStorage) GetByID(ctx context.Context, id string) (*models.Avatar, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, models.ErrInvalidInput
+	}
 	row := s.pool.QueryRow(ctx, `SELECT `+avatarColumns+` FROM avatars WHERE id = $1::text::uuid`, id)
 	return scanAvatar(row)
 }

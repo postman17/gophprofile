@@ -113,3 +113,56 @@ func TestLoadRejectsInvalidNumbers(t *testing.T) {
 		})
 	}
 }
+
+func TestMigrationMode(t *testing.T) {
+	for _, test := range []struct {
+		value   string
+		want    bool
+		invalid bool
+	}{
+		{"", true, false}, {"true", true, false}, {"false", false, false}, {"invalid", false, true},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv("MIGRATE_ON_START", test.value)
+			cfg, err := config.Load()
+			if test.invalid {
+				require.ErrorContains(t, err, "MIGRATE_ON_START")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.want, cfg.MigrateOnStart)
+		})
+	}
+}
+
+func TestKafkaTopicProvisioningMode(t *testing.T) {
+	for _, value := range []string{"true", "false", "invalid"} {
+		t.Run(value, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv("KAFKA_AUTO_CREATE_TOPICS", value)
+			cfg, err := config.Load()
+			if value == "invalid" {
+				require.ErrorContains(t, err, "KAFKA_AUTO_CREATE_TOPICS")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, value == "true", cfg.KafkaAutoCreateTopics)
+		})
+	}
+}
+
+func TestRejectsInvalidResilienceConfiguration(t *testing.T) {
+	for _, test := range []struct{ key, value string }{
+		{"RATE_LIMIT_RPS", "NaN"}, {"RATE_LIMIT_RPS", "-1"}, {"RATE_LIMIT_RPS", "+Inf"},
+		{"RATE_LIMIT_BURST", "0"}, {"CIRCUIT_BREAKER_FAILURES", "0"}, {"CIRCUIT_BREAKER_FAILURES", "1000001"},
+		{"CIRCUIT_BREAKER_OPEN_TIMEOUT", "0s"}, {"DEPENDENCY_TIMEOUT", "-1s"},
+	} {
+		t.Run(test.key+test.value, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv(test.key, test.value)
+			_, err := config.Load()
+			require.Error(t, err)
+		})
+	}
+}

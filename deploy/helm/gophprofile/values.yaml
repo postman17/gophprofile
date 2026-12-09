@@ -1,0 +1,148 @@
+nameOverride: ""
+fullnameOverride: ""
+image:
+  repository: gophprofile
+  tag: iter13
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Pre-create this Secret. The chart never reads cluster secrets during rendering.
+secret:
+  create: false
+  existingSecret: gophprofile-secrets
+  data: {}
+
+config:
+  migrateOnStart: false
+  kafkaAutoCreateTopics: false
+  maxFileSize: "10485760"
+  rateLimitRPS: "50"
+  rateLimitBurst: "100"
+  circuitBreakerFailures: "5"
+  circuitBreakerOpenTimeout: 30s
+  dependencyTimeout: 10s
+  s3Endpoint: http://minio.storage.svc.cluster.local:9000
+  s3Bucket: avatars
+  kafkaBrokers: kafka.messaging.svc.cluster.local:9092
+  kafkaTopicUploaded: avatar.uploaded
+  kafkaTopicDeleted: avatar.delete
+  kafkaTopicDLQ: avatar.dlq
+  kafkaConsumerGroup: avatar-worker
+  workerRetries: "3"
+  workerBaseDelay: 1s
+  logLevel: INFO
+  otlpEndpoint: http://otel-collector.monitoring.svc.cluster.local:4318
+  tracesSampler: parentbased_traceidratio
+  tracesSamplerArg: "1.0"
+
+server:
+  replicas: 2
+  terminationGracePeriodSeconds: 45
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    cpuUtilization: 70
+    memoryUtilization: 80
+  disruptionBudget:
+    enabled: true
+    minAvailable: 1
+worker:
+  replicas: 1
+  terminationGracePeriodSeconds: 120
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    # Range assignment: do not exceed partition count per input topic.
+    maxReplicas: 3
+    cpuUtilization: 70
+    memoryUtilization: 80
+  disruptionBudget:
+    enabled: false
+    minAvailable: 1
+
+migrations:
+  enabled: true
+  # Optional separate DDL credential. Defaults to secret.existingSecret.
+  existingSecret: ""
+  timeout: 4m
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 3600
+  resources:
+    requests: {cpu: 100m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+ingress:
+  enabled: true
+  className: nginx
+  host: avatars.example.com
+  annotations:
+    # File limit is 10 MiB; multipart framing also needs space.
+    nginx.ingress.kubernetes.io/proxy-body-size: 11m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+  tls: []
+
+serviceMonitor:
+  enabled: false
+  # Must match the Prometheus serviceMonitorSelector of your installation.
+  labels: {}
+  interval: 30s
+  scrapeTimeout: 10s
+
+prometheusRule:
+  enabled: false
+  labels: {}
+dashboards:
+  enabled: false
+  labels:
+    grafana_dashboard: "1"
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: {type: RuntimeDefault}
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: ingress-nginx
+  monitoringNamespace: monitoring
+  monitoringPodLabels:
+    app.kubernetes.io/name: prometheus
+  dnsNamespace: kube-system
+  dnsPodLabels: {k8s-app: kube-dns}
+  dependencies:
+    postgres:
+      namespace: database
+      podLabels: {app.kubernetes.io/name: postgresql}
+      port: 5432
+    kafka:
+      namespace: messaging
+      podLabels: {app.kubernetes.io/name: kafka}
+      port: 9092
+    s3:
+      namespace: storage
+      podLabels: {app.kubernetes.io/name: minio}
+      port: 9000
+    otlp:
+      namespace: monitoring
+      podLabels: {app.kubernetes.io/name: opentelemetry-collector}
+      port: 4318
+  # Explicit CIDR/port rules for managed services, NodeLocal DNS etc.
+  extraEgress: []
+  migrationExtraEgress: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

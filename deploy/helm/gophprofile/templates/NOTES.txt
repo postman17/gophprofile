@@ -1,0 +1,10 @@
+API service: {{ include "gophprofile.fullname" . }}-server:80
+Worker metrics: {{ include "gophprofile.fullname" . }}-worker:9090
+{{- if .Values.ingress.enabled }}
+Ingress host: {{ .Values.ingress.host }}
+{{- end }}
+{{- if .Values.migrations.enabled }}
+Migrations run before install/upgrade. Schema rollback is deliberately manual.
+{{- end }}
+Secrets must exist before pre-install hooks. Configure backend endpoints and
+NetworkPolicy peer selectors for your cluster before installation.

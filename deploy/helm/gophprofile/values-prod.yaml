@@ -1,0 +1,41 @@
+# Push an immutable image tag to your registry, then override image.repository/tag.
+image:
+  pullPolicy: IfNotPresent
+secret:
+  create: false
+  existingSecret: gophprofile-secrets
+migrations:
+  enabled: true
+  existingSecret: gophprofile-migrations
+config:
+  migrateOnStart: false
+  tracesSamplerArg: "0.1"
+  # S3_ENDPOINT and DATABASE_URL must use your production TLS endpoints.
+  s3Endpoint: https://minio.storage.svc.cluster.local:9000
+networkPolicy:
+  dependencies:
+    s3: {port: 9000}
+server:
+  replicas: 3
+  autoscaling: {minReplicas: 3, maxReplicas: 10}
+  disruptionBudget: {minAvailable: 2}
+worker:
+  replicas: 2
+  autoscaling: {minReplicas: 2, maxReplicas: 3}
+  disruptionBudget: {enabled: true, minAvailable: 1}
+ingress:
+  host: avatars.example.com
+  tls:
+    - secretName: avatars-tls
+      hosts: [avatars.example.com]
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+
+prometheusRule:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+dashboards:
+  enabled: true

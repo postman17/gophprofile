@@ -5,6 +5,8 @@ GOLANGCI_LINT ?= GOTOOLCHAIN=$(GO_VERSION) $(GO) run github.com/golangci/golangc
 BIN_DIR ?= bin
 SERVER_BIN := $(BIN_DIR)/gophprofile-server
 WORKER_BIN := $(BIN_DIR)/worker
+MIGRATE_BIN := $(BIN_DIR)/migrate
+HELM ?= helm
 
 DOCKER_COMPOSE ?= docker compose
 COMPOSE_FILES ?= -f docker-compose.yaml
@@ -18,12 +20,12 @@ export
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help build build-server build-worker run-server run-worker tidy fmt fmt-check vet lint test test-race cover cover-html check docker-build up up-build down down-volumes ps logs logs-server logs-worker restart clean
+.PHONY: sync-observability helm-check openapi-check build-migrate help build build-server build-worker run-server run-worker tidy fmt fmt-check vet lint test test-race cover cover-html check docker-build up up-build down down-volumes ps logs logs-server logs-worker restart clean
 
 help: ## Показать список команд
 	@awk 'BEGIN {FS = ":.*##"; printf "Использование: make <команда>\n\n"} /^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-build: build-server build-worker ## Собрать server и worker в ./bin
+build: build-server build-worker build-migrate ## Собрать server, worker и migrate в ./bin
 
 build-server: ## Собрать только server
 	@mkdir -p $(BIN_DIR)
@@ -32,6 +34,19 @@ build-server: ## Собрать только server
 build-worker: ## Собрать только worker
 	@mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 $(GO) build -trimpath -o $(WORKER_BIN) ./cmd/worker
+
+build-migrate: ## Собрать команду миграций
+	@mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 $(GO) build -trimpath -o $(MIGRATE_BIN) ./cmd/migrate
+
+sync-observability: ## Обновить Helm-копии правил и дашбордов
+	python3 scripts/sync_helm_observability.py
+
+helm-check: ## Локальный lint и проверка Helm chart без кластера
+	HELM=$(HELM) python3 scripts/check_kubernetes.py
+
+openapi-check: ## Проверить OpenAPI (нужны scripts/requirements-checks.txt)
+	python3 -m openapi_spec_validator api/openapi.yaml
 
 run-server: ## Запустить API локально (нужны переменные окружения)
 	$(GO) run ./cmd/gophprofile

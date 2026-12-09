@@ -1,0 +1,26 @@
+image:
+  repository: gophprofile
+  tag: iter13
+  pullPolicy: IfNotPresent
+# Disposable local Kubernetes only. Supply real credentials outside Git.
+secret:
+  create: true
+  existingSecret: ""
+  data:
+    DATABASE_URL: postgres://gophprofile:gophprofile@postgres.database.svc.cluster.local:5432/gophprofile?sslmode=disable
+    S3_ACCESS_KEY: gophprofile
+    S3_SECRET_KEY: gophprofile123
+migrations:
+  enabled: false
+config:
+  migrateOnStart: true
+  kafkaAutoCreateTopics: true
+server:
+  replicas: 1
+  autoscaling: {enabled: false}
+  disruptionBudget: {enabled: false}
+worker:
+  replicas: 1
+  autoscaling: {enabled: false}
+networkPolicy:
+  enabled: false

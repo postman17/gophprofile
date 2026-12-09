@@ -1,0 +1,110 @@
+{{- $root := . -}}
+{{- range $component, $settings := dict "server" .Values.server "worker" .Values.worker }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gophprofile.fullname" $root }}-{{ $component }}
+  labels:
+    {{- include "gophprofile.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  {{- if not $settings.autoscaling.enabled }}
+  replicas: {{ $settings.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: {{ if eq $component "server" }}0{{ else }}1{{ end }}
+  selector:
+    matchLabels:
+      {{- include "gophprofile.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+  template:
+    metadata:
+      labels:
+        {{- include "gophprofile.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $component }}
+      annotations:
+        checksum/config: {{ include (print $root.Template.BasePath "/configmap.yaml") $root | sha256sum }}
+        {{- if $root.Values.secret.create }}
+        checksum/secret: {{ include (print $root.Template.BasePath "/secret.yaml") $root | sha256sum }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "gophprofile.fullname" $root }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $settings.terminationGracePeriodSeconds }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "gophprofile.selectorLabels" $root | nindent 14 }}
+              app.kubernetes.io/component: {{ $component }}
+      securityContext: {{ toYaml $root.Values.securityContext | nindent 8 }}
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $component }}
+          image: {{ include "gophprofile.image" $root }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          command: [{{ printf "gophprofile-%s" $component | quote }}]
+          securityContext: {{ toYaml $root.Values.containerSecurityContext | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "gophprofile.fullname" $root }}-config
+            - secretRef:
+                name: {{ include "gophprofile.secret" $root }}
+          ports:
+            {{- if eq $component "server" }}
+            - {name: http, containerPort: 8080}
+            {{- end }}
+            - {name: metrics, containerPort: 9090}
+          resources: {{ toYaml $settings.resources | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: {{ if eq $component "server" }}http{{ else }}metrics{{ end }}
+            periodSeconds: 5
+            failureThreshold: 60
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: {{ if eq $component "server" }}http{{ else }}metrics{{ end }}
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: {{ if eq $component "server" }}http{{ else }}metrics{{ end }}
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 5
+          {{- if eq $component "server" }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+          {{- end }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+      {{- with $root.Values.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.affinity }}
+      affinity: {{ toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -161,7 +161,9 @@ func webErrorMessage(err error) string {
 
 func webErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, models.ErrMissingUserID), errors.Is(err, models.ErrInvalidFormat):
+	case errors.Is(err, models.ErrDependencyUnavailable):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, models.ErrMissingUserID), errors.Is(err, models.ErrInvalidFormat), errors.Is(err, models.ErrInvalidInput):
 		return http.StatusBadRequest
 	case errors.Is(err, models.ErrFileTooLarge):
 		return http.StatusRequestEntityTooLarge

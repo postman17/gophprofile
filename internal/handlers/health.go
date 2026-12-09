@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -35,7 +36,8 @@ func (h *HealthHandler) Health(c *echo.Context) error {
 			continue
 		}
 		if err := check(ctx); err != nil {
-			components[name] = "error: " + err.Error()
+			components[name] = "unavailable"
+			slog.WarnContext(ctx, "dependency health check failed", "dependency", name, "error", err)
 			status = "degraded"
 			code = http.StatusServiceUnavailable
 			continue
@@ -44,4 +46,9 @@ func (h *HealthHandler) Health(c *echo.Context) error {
 	}
 
 	return c.JSON(code, models.HealthResponse{Status: status, Components: components})
+}
+
+// Live reports process liveness independently of shared infrastructure outages.
+func (h *HealthHandler) Live(c *echo.Context) error {
+	return c.NoContent(http.StatusOK)
 }

@@ -1,0 +1,9 @@
+{{- range $component, $settings := dict "server" .Values.server "worker" .Values.worker }}
+{{- if and $settings.autoscaling.enabled (gt (int $settings.autoscaling.minReplicas) (int $settings.autoscaling.maxReplicas)) }}
+{{- fail (printf "%s.autoscaling.minReplicas must not exceed maxReplicas" $component) }}
+{{- end }}
+{{- end }}
+
+{{- if and .Values.prometheusRule.enabled (not .Values.serviceMonitor.enabled) }}
+{{- fail "prometheusRule.enabled requires serviceMonitor.enabled" }}
+{{- end }}

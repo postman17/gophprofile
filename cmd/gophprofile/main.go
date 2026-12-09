@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	echomw "github.com/labstack/echo/v5/middleware"
 
+	"github.com/postman17/gophprofile/api"
 	"github.com/postman17/gophprofile/internal/app"
 	"github.com/postman17/gophprofile/internal/broker"
 	"github.com/postman17/gophprofile/internal/config"
@@ -19,6 +21,7 @@ import (
 	"github.com/postman17/gophprofile/internal/middleware"
 	"github.com/postman17/gophprofile/internal/observability"
 	"github.com/postman17/gophprofile/internal/repo"
+	"github.com/postman17/gophprofile/internal/resilience"
 	"github.com/postman17/gophprofile/internal/s3"
 	"github.com/postman17/gophprofile/internal/service"
 	"github.com/postman17/gophprofile/web"
@@ -67,12 +70,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	stopMetrics, err = observability.ServeMetrics(context.WithoutCancel(ctx), cfg.MetricsAddr)
+	stopMetrics, err = observability.ServeMetrics(context.WithoutCancel(ctx), cfg.MetricsAddr, func() bool { return ctx.Err() == nil })
 	if err != nil {
 		return fmt.Errorf("metrics listener: %w", err)
 	}
 
-	postgres, err = repo.NewPostgresStorage(ctx, cfg.DatabaseURL)
+	postgres, err = repo.NewPostgresStorage(ctx, cfg.DatabaseURL, cfg.MigrateOnStart)
 	if err != nil {
 		return fmt.Errorf("initialize postgres: %w", err)
 	}
@@ -88,12 +91,12 @@ func run() error {
 
 	go storage.MonitorInventory(ctx)
 
-	kafka, err = app.ConnectKafka(ctx, cfg, "gophprofile-server")
+	kafka, err = app.ConnectKafka(ctx, cfg, "gophprofile-server", resilience.NewGuard("kafka", cfg.Resilience))
 	if err != nil {
 		return err
 	}
 
-	avatarService := service.NewAvatarService(postgres, storage, kafka, service.Options{
+	avatarService := service.NewAvatarService(resilience.ProtectRepository(postgres, cfg.Resilience), resilience.ProtectStorage(storage, cfg.Resilience), kafka, service.Options{
 		MaxFileSize: cfg.MaxFileSize,
 		Logger:      slog.Default(),
 	})
@@ -109,7 +112,7 @@ func run() error {
 
 	e := echo.New()
 	e.Logger = slog.Default()
-	e.Use(observability.HTTP, echomw.Recover())
+	e.Use(observability.HTTP, echomw.Recover(), middleware.RateLimit(cfg.RateLimitRPS, cfg.RateLimitBurst))
 
 	uploadMiddleware := []echo.MiddlewareFunc{
 		middleware.PayloadTooLarge(cfg.MaxFileSize),
@@ -125,7 +128,15 @@ func run() error {
 	v1.DELETE("/users/:user_id/avatar", h.Avatars.DeleteByUser)
 	v1.GET("/users/:user_id/avatars", h.Avatars.ListByUser)
 
+	e.GET("/openapi.yaml", func(c *echo.Context) error { return c.Blob(http.StatusOK, "application/yaml", api.OpenAPI) })
 	e.GET("/health", h.Health.Health)
+	e.GET("/livez", h.Health.Live)
+	e.GET("/readyz", func(c *echo.Context) error {
+		if ctx.Err() != nil {
+			return c.NoContent(http.StatusServiceUnavailable)
+		}
+		return h.Health.Health(c)
+	})
 
 	webRoutes := e.Group("/web")
 	webRoutes.GET("/upload", h.Web.UploadForm)
@@ -143,6 +154,8 @@ func run() error {
 		// Keep Echo's logger during startup and graceful shutdown while wrapping
 		// the complete HTTP exchange, including its centralized error handler.
 		BeforeServeFunc: func(server *http.Server) error {
+			server.ReadHeaderTimeout = 5 * time.Second
+			server.IdleTimeout = 60 * time.Second
 			server.Handler = observability.HTTPHandler(server.Handler)
 			return nil
 		},
