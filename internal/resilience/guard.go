@@ -48,8 +48,9 @@ func NewGuard(name string, options Options) *Guard {
 	})}
 }
 
-// Begin supports streaming calls: callers must finish after the body is read or
-// closed, rather than canceling its context as soon as headers arrive.
+// Begin supports streaming calls: callers finish after the body is read or
+// closed. Cancellation also completes the call, so a stalled caller cannot
+// hold a half-open slot indefinitely after its deadline.
 func (g *Guard) Begin(ctx context.Context) (context.Context, func(error), error) {
 	if err := ctx.Err(); err != nil {
 		return ctx, func(error) {}, err
@@ -64,7 +65,18 @@ func (g *Guard) Begin(ctx context.Context) (context.Context, func(error), error)
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	var once sync.Once
-	return ctx, func(err error) { once.Do(func() { done(!isFailure(err)); cancel() }) }, nil
+	complete := func(err error) {
+		once.Do(func() { done(!isFailure(err)); cancel() })
+	}
+	stopCompletion := context.AfterFunc(ctx, func() { complete(ctx.Err()) })
+	return ctx, func(err error) {
+		stopCompletion()
+		// Prefer expiration even if EOF/Close races the cancellation callback.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		complete(err)
+	}, nil
 }
 
 func isFailure(err error) bool {

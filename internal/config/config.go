@@ -105,7 +105,8 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
-		RateLimitRPS: rateRPS, RateLimitBurst: int(rateBurst),
+		RateLimitRPS:          rateRPS,
+		RateLimitBurst:        int(rateBurst),
 		Resilience:            resilience.Options{Failures: failures, OpenTimeout: openTimeout, CallTimeout: dependencyTimeout},
 		MigrateOnStart:        migrateOnStart,
 		KafkaAutoCreateTopics: kafkaAutoCreateTopics,

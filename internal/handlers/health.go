@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -37,7 +38,7 @@ func (h *HealthHandler) Health(c *echo.Context) error {
 		}
 		if err := check(ctx); err != nil {
 			components[name] = "unavailable"
-			slog.WarnContext(ctx, "dependency health check failed", "dependency", name, "error", err)
+			slog.WarnContext(ctx, "dependency health check failed", "dependency", name, "category", healthFailureCategory(err))
 			status = "degraded"
 			code = http.StatusServiceUnavailable
 			continue
@@ -51,4 +52,16 @@ func (h *HealthHandler) Health(c *echo.Context) error {
 // Live reports process liveness independently of shared infrastructure outages.
 func (h *HealthHandler) Live(c *echo.Context) error {
 	return c.NoContent(http.StatusOK)
+}
+
+// Categories are fixed strings: dependency error messages may contain secrets.
+func healthFailureCategory(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "unavailable"
+	}
 }
