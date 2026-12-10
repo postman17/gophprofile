@@ -1,0 +1,36 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- $namespaceFilter := printf "namespace=%s," (.Release.Namespace | toJson) }}
+{{- $rules := .Files.Get "files/alerts.yml" | replace "{job=" (printf "{%sjob=" $namespaceFilter) | replace "dependency_circuit_state ==" (printf "dependency_circuit_state{%s} ==" (trimSuffix "," $namespaceFilter)) | replace "http_rate_limited_total[" (printf "http_rate_limited_total{%s}[" (trimSuffix "," $namespaceFilter)) | replace "\"avatar-worker\"" (.Values.config.kafkaConsumerGroup | toJson) | fromYaml }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "gophprofile.fullname" . }}
+  labels:
+    {{- include "gophprofile.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    {{- toYaml $rules.groups | nindent 4 }}
+    - name: {{ include "gophprofile.fullname" . }}-kubernetes
+      rules:
+        - alert: GophprofileReplicasUnavailable
+          expr: kube_deployment_status_replicas_available{namespace={{ .Release.Namespace | toJson }},deployment=~{{ printf "%s-(server|worker)" (include "gophprofile.fullname" .) | toJson }}} < kube_deployment_spec_replicas{namespace={{ .Release.Namespace | toJson }},deployment=~{{ printf "%s-(server|worker)" (include "gophprofile.fullname" .) | toJson }}}
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: Application has fewer available replicas than desired
+        - alert: GophprofileContainerRestarts
+          expr: sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace={{ .Release.Namespace | toJson }},pod=~{{ printf "%s-(server|worker)-.*" (include "gophprofile.fullname" .) | toJson }}}[15m])) > 3
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: Application container repeatedly restarts
+        - alert: GophprofileHPAMaxedOut
+          expr: kube_horizontalpodautoscaler_status_desired_replicas{namespace={{ .Release.Namespace | toJson }},horizontalpodautoscaler=~{{ printf "%s-(server|worker)" (include "gophprofile.fullname" .) | toJson }}} >= kube_horizontalpodautoscaler_spec_max_replicas{namespace={{ .Release.Namespace | toJson }},horizontalpodautoscaler=~{{ printf "%s-(server|worker)" (include "gophprofile.fullname" .) | toJson }}}
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: HPA has reached its configured maximum
+{{- end }}

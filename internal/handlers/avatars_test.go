@@ -274,7 +274,7 @@ func TestHealthHandler(t *testing.T) {
 		var payload models.HealthResponse
 		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 		require.Equal(t, "degraded", payload.Status)
-		require.Contains(t, payload.Components["database"], "db is down")
+		require.Equal(t, "unavailable", payload.Components["database"])
 	})
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/postman17/gophprofile/internal/broker"
 	"github.com/postman17/gophprofile/internal/config"
+	"github.com/postman17/gophprofile/internal/resilience"
 	"github.com/postman17/gophprofile/internal/s3"
 )
 
@@ -16,8 +17,10 @@ const (
 	connectDelay    = 2 * time.Second
 )
 
-func ConnectKafka(ctx context.Context, cfg config.Config, clientID string) (*broker.Kafka, error) {
+func ConnectKafka(ctx context.Context, cfg config.Config, clientID string, guard *resilience.Guard) (*broker.Kafka, error) {
 	opts := broker.Config{
+		Guard:         guard,
+		Resilience:    cfg.Resilience,
 		Brokers:       cfg.KafkaBrokers,
 		TopicUploaded: cfg.KafkaTopicUploaded,
 		TopicDeleted:  cfg.KafkaTopicDeleted,
@@ -31,6 +34,9 @@ func ConnectKafka(ctx context.Context, cfg config.Config, clientID string) (*bro
 	for attempt := 1; attempt <= connectAttempts; attempt++ {
 		client, err := broker.NewKafka(opts, slog.Default())
 		if err == nil {
+			if !cfg.KafkaAutoCreateTopics {
+				return client, nil
+			}
 			if err := client.EnsureTopics(ctx); err == nil {
 				return client, nil
 			} else {

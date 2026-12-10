@@ -2,7 +2,7 @@ groups:
   - name: gophprofile
     rules:
       - alert: HighHTTPErrorRate
-        expr: sum(rate(http_requests_total{job="gophprofile-server",status=~"5..",route!="/health"}[5m])) / clamp_min(sum(rate(http_requests_total{job="gophprofile-server",route!="/health"}[5m])), 0.001) > 0.1
+        expr: sum(rate(http_requests_total{job="gophprofile-server",status=~"5..",route!~"/(health|readyz|livez|openapi[.]yaml)"}[5m])) / clamp_min(sum(rate(http_requests_total{job="gophprofile-server",route!~"/(health|readyz|livez|openapi[.]yaml)"}[5m])), 0.001) > 0.1
         for: 5m
         labels:
           severity: warning
@@ -16,7 +16,7 @@ groups:
         annotations:
           summary: "Avatar upload error rate exceeds 10%"
       - alert: HighResponseTime
-        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="gophprofile-server",route!="/health"}[5m]))) > 5
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="gophprofile-server",route!~"/(health|readyz|livez|openapi[.]yaml)"}[5m]))) > 5
         for: 2m
         labels:
           severity: critical
@@ -50,3 +50,18 @@ groups:
           severity: warning
         annotations:
           summary: "S3 inventory has not been refreshed for 3 minutes"
+
+      - alert: DependencyCircuitOpen
+        expr: dependency_circuit_state == 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A dependency circuit breaker is open"
+      - alert: HighRateLimitRejections
+        expr: sum(rate(http_rate_limited_total[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5 requests per second rejected by rate limiting"

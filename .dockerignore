@@ -1,0 +1,14 @@
+.git
+.agents
+.codex
+.aws
+.venv
+bin
+coverage.out
+coverage.html
+.env
+*.env
+values-local*.yaml
+**/secret.local.yaml
+*.tgz
+.DS_Store

@@ -9,15 +9,17 @@ import (
 )
 
 var (
-	ErrNotFound          = errors.New("avatar not found")
-	ErrForbidden         = errors.New("forbidden")
-	ErrMissingUserID     = errors.New("missing user id")
-	ErrInvalidFormat     = errors.New("invalid file format")
-	ErrInvalidSize       = errors.New("invalid size")
-	ErrFileTooLarge      = errors.New("file too large")
-	ErrNotReady          = errors.New("avatar is still processing")
-	ErrUnsupportedFormat = errors.New("unsupported format")
-	ErrStorage           = errors.New("storage error")
+	ErrDependencyUnavailable = errors.New("dependency unavailable")
+	ErrInvalidInput          = errors.New("invalid input")
+	ErrNotFound              = errors.New("avatar not found")
+	ErrForbidden             = errors.New("forbidden")
+	ErrMissingUserID         = errors.New("missing user id")
+	ErrInvalidFormat         = errors.New("invalid file format")
+	ErrInvalidSize           = errors.New("invalid size")
+	ErrFileTooLarge          = errors.New("file too large")
+	ErrNotReady              = errors.New("avatar is still processing")
+	ErrUnsupportedFormat     = errors.New("unsupported format")
+	ErrStorage               = errors.New("storage error")
 )
 
 const (

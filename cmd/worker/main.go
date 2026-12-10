@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/postman17/gophprofile/internal/config"
 	"github.com/postman17/gophprofile/internal/observability"
 	"github.com/postman17/gophprofile/internal/repo"
+	"github.com/postman17/gophprofile/internal/resilience"
 	"github.com/postman17/gophprofile/internal/s3"
 	"github.com/postman17/gophprofile/internal/worker"
 )
@@ -32,6 +34,7 @@ func run() error {
 		return err
 	}
 
+	var consumerReady atomic.Bool
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	var (
 		shutdownTelemetry, stopMetrics func()
@@ -61,12 +64,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	stopMetrics, err = observability.ServeMetrics(context.WithoutCancel(ctx), cfg.MetricsAddr)
+	stopMetrics, err = observability.ServeMetrics(context.WithoutCancel(ctx), cfg.MetricsAddr, func() bool { return ctx.Err() == nil && consumerReady.Load() })
 	if err != nil {
 		return fmt.Errorf("metrics listener: %w", err)
 	}
 
-	postgres, err = repo.NewPostgresStorage(ctx, cfg.DatabaseURL)
+	postgres, err = repo.NewPostgresStorage(ctx, cfg.DatabaseURL, cfg.MigrateOnStart)
 	if err != nil {
 		return fmt.Errorf("initialize postgres: %w", err)
 	}
@@ -80,7 +83,7 @@ func run() error {
 		return err
 	}
 
-	eventWorker := worker.New(postgres, storage, worker.Options{
+	eventWorker := worker.New(resilience.ProtectRepository(postgres, cfg.Resilience), resilience.ProtectStorage(storage, cfg.Resilience), worker.Options{
 		Retries:   cfg.WorkerRetries,
 		BaseDelay: cfg.WorkerBaseDelay,
 		Logger:    slog.Default(),
@@ -92,8 +95,9 @@ func run() error {
 		"topics", []string{cfg.KafkaTopicUploaded, cfg.KafkaTopicDeleted},
 	)
 
+	kafkaGuard := resilience.NewGuard("kafka", cfg.Resilience)
 	for ctx.Err() == nil {
-		kafka, err = app.ConnectKafka(ctx, cfg, "gophprofile-worker")
+		kafka, err = app.ConnectKafka(ctx, cfg, "gophprofile-worker", kafkaGuard)
 		if err != nil {
 			if ctx.Err() != nil {
 				break
@@ -101,7 +105,7 @@ func run() error {
 			return err
 		}
 
-		consumeErr := kafka.Consume(ctx, eventWorker.HandleWithRetry)
+		consumeErr := kafka.Consume(ctx, eventWorker.HandleWithRetry, consumerReady.Store)
 		if ctx.Err() != nil {
 			break
 		}

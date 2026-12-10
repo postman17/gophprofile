@@ -13,6 +13,7 @@ import (
 
 	"github.com/postman17/gophprofile/internal/models"
 	"github.com/postman17/gophprofile/internal/observability"
+	"github.com/postman17/gophprofile/internal/resilience"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -27,6 +28,8 @@ const (
 )
 
 type Config struct {
+	Guard         *resilience.Guard
+	Resilience    resilience.Options
 	Brokers       []string
 	TopicUploaded string
 	TopicDeleted  string
@@ -44,6 +47,7 @@ type Event struct {
 }
 
 type Kafka struct {
+	guard    *resilience.Guard
 	config   Config
 	client   sarama.Client
 	producer sarama.SyncProducer
@@ -73,7 +77,11 @@ func NewKafka(cfg Config, logger *slog.Logger) (*Kafka, error) {
 		return nil, fmt.Errorf("kafka producer: %w", err)
 	}
 
-	return &Kafka{config: cfg, client: client, producer: producer, logger: logger}, nil
+	guard := cfg.Guard
+	if guard == nil {
+		guard = resilience.NewGuard("kafka", cfg.Resilience)
+	}
+	return &Kafka{config: cfg, client: client, producer: producer, logger: logger, guard: guard}, nil
 }
 
 func saramaConfig(clientID string) (*sarama.Config, error) {
@@ -82,7 +90,11 @@ func saramaConfig(clientID string) (*sarama.Config, error) {
 	cfg.Version = sarama.V3_6_0_0
 
 	cfg.Producer.RequiredAcks = sarama.WaitForAll
-	cfg.Producer.Retry.Max = 5
+	cfg.Producer.Retry.Max = 2
+	cfg.Producer.Timeout = 5 * time.Second
+	cfg.Net.DialTimeout = 5 * time.Second
+	cfg.Net.ReadTimeout = 5 * time.Second
+	cfg.Net.WriteTimeout = 5 * time.Second
 	cfg.Producer.Return.Successes = true
 	cfg.Producer.Return.Errors = true
 
@@ -170,13 +182,13 @@ func (k *Kafka) publish(ctx context.Context, topic, eventType, key string, paylo
 		},
 	}
 	injectTrace(ctx, message)
-	if _, _, err := k.producer.SendMessage(message); err != nil {
+	if err := k.send(ctx, message); err != nil {
 		return fmt.Errorf("publish to %s: %w", topic, err)
 	}
 	return nil
 }
 
-func (k *Kafka) Consume(ctx context.Context, handler func(context.Context, Event) error) error {
+func (k *Kafka) Consume(ctx context.Context, handler func(context.Context, Event) error, onReady func(bool)) error {
 	group, err := sarama.NewConsumerGroupFromClient(k.config.ConsumerGroup, k.client)
 	if err != nil {
 		return fmt.Errorf("kafka consumer group: %w", err)
@@ -184,7 +196,8 @@ func (k *Kafka) Consume(ctx context.Context, handler func(context.Context, Event
 	defer func() { _ = group.Close() }()
 
 	topics := []string{k.config.TopicUploaded, k.config.TopicDeleted}
-	groupHandler := &groupHandler{kafka: k, handler: handler, logger: k.logger}
+	groupHandler := &groupHandler{kafka: k, handler: handler, logger: k.logger, onReady: onReady}
+	defer groupHandler.setReady(false)
 
 	for {
 		if err := group.Consume(ctx, topics, groupHandler); err != nil {
@@ -240,7 +253,7 @@ func (k *Kafka) sendToDLQ(ctx context.Context, original *sarama.ConsumerMessage,
 		},
 	}
 	injectTrace(ctx, message)
-	if _, _, err := k.producer.SendMessage(message); err != nil {
+	if err := k.send(ctx, message); err != nil {
 		return fmt.Errorf("publish to dlq %s: %w", k.config.TopicDLQ, err)
 	}
 	return nil
@@ -290,14 +303,27 @@ type groupHandler struct {
 	kafka   *Kafka
 	handler func(context.Context, Event) error
 	logger  *slog.Logger
+	onReady func(bool)
 }
 
-func (h *groupHandler) Setup(sarama.ConsumerGroupSession) error {
+func (h *groupHandler) Setup(session sarama.ConsumerGroupSession) error {
+	assigned := false
+	for _, partitions := range session.Claims() {
+		assigned = assigned || len(partitions) > 0
+	}
+	h.setReady(assigned)
 	return nil
 }
 
 func (h *groupHandler) Cleanup(sarama.ConsumerGroupSession) error {
+	h.setReady(false)
 	return nil
+}
+
+func (h *groupHandler) setReady(ready bool) {
+	if h.onReady != nil {
+		h.onReady(ready)
+	}
 }
 
 func (h *groupHandler) ConsumeClaim(session sarama.ConsumerGroupSession, claim sarama.ConsumerGroupClaim) error {
@@ -365,4 +391,15 @@ func (h *groupHandler) processMessage(session sarama.ConsumerGroupSession, messa
 	}
 	session.MarkMessage(message, "")
 	return nil
+}
+
+func (k *Kafka) send(ctx context.Context, message *sarama.ProducerMessage) error {
+	_, err := resilience.Call(ctx, k.guard, func(ctx context.Context) (struct{}, error) {
+		if err := ctx.Err(); err != nil {
+			return struct{}{}, err
+		}
+		_, _, err := k.producer.SendMessage(message)
+		return struct{}{}, err
+	})
+	return err
 }

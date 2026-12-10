@@ -102,3 +102,33 @@ func TestProcessMessageSeparatesDecodeAndHandlerErrors(t *testing.T) {
 		})
 	}
 }
+
+type assignedSession struct {
+	sarama.ConsumerGroupSession
+	claims map[string][]int32
+}
+
+func (s assignedSession) Claims() map[string][]int32 { return s.claims }
+
+func TestConsumerReadinessFollowsPartitionAssignment(t *testing.T) {
+	ready := false
+	h := &groupHandler{onReady: func(value bool) { ready = value }}
+	if err := h.Setup(assignedSession{claims: map[string][]int32{"uploaded": {0}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !ready {
+		t.Fatal("assigned consumer is not ready")
+	}
+	if err := h.Cleanup(assignedSession{}); err != nil {
+		t.Fatal(err)
+	}
+	if ready {
+		t.Fatal("consumer is ready during rebalance")
+	}
+	if err := h.Setup(assignedSession{}); err != nil {
+		t.Fatal(err)
+	}
+	if ready {
+		t.Fatal("idle consumer without partitions is ready")
+	}
+}

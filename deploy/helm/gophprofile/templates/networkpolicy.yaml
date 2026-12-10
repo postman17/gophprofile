@@ -1,0 +1,38 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gophprofile.fullname" . }}
+  labels: {{ include "gophprofile.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{ include "gophprofile.selectorLabels" . | nindent 6 }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [server, worker]
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressNamespace }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace }}
+          podSelector:
+            matchLabels: {{ toYaml .Values.networkPolicy.monitoringPodLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 9090}
+  egress:
+    {{- include "gophprofile.dnsEgress" . | nindent 4 }}
+    {{- range .Values.networkPolicy.dependencies }}
+    {{- include "gophprofile.peerEgress" . | nindent 4 }}
+    {{- end }}
+    {{- with .Values.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

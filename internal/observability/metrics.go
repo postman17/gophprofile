@@ -15,6 +15,9 @@ import (
 )
 
 var (
+	RateLimited        = promauto.NewCounter(prometheus.CounterOpts{Name: "http_rate_limited_total", Help: "Requests rejected by the per-process limiter."})
+	BreakerState       = promauto.NewGaugeVec(prometheus.GaugeOpts{Name: "dependency_circuit_state", Help: "Dependency circuit: 0 closed, 1 half-open, 2 open."}, []string{"dependency"})
+	BreakerRejected    = promauto.NewCounterVec(prometheus.CounterOpts{Name: "dependency_circuit_rejected_total", Help: "Dependency calls rejected by an open/half-open circuit."}, []string{"dependency"})
 	HTTPRequests       = promauto.NewCounterVec(prometheus.CounterOpts{Name: "http_requests_total", Help: "HTTP requests by route template and status."}, []string{"method", "route", "status"})
 	HTTPDuration       = promauto.NewHistogramVec(prometheus.HistogramOpts{Name: "http_request_duration_seconds", Help: "HTTP request latency.", Buckets: prometheus.DefBuckets}, []string{"method", "route"})
 	Uploads            = promauto.NewCounterVec(prometheus.CounterOpts{Name: "avatars_uploads_total", Help: "Upload attempts reaching the service."}, []string{"status"})
@@ -34,15 +37,13 @@ func Status(err error) string {
 }
 
 // ServeMetrics binds synchronously so address conflicts fail startup, and shuts down on cancellation.
-func ServeMetrics(ctx context.Context, addr string) (func(), error) {
+func ServeMetrics(ctx context.Context, addr string, ready func() bool) (func(), error) {
 	listenConfig := net.ListenConfig{}
 	listener, err := listenConfig.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.Handler())
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: MetricsHandler(ready), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("metrics server failed", "error", err)
@@ -64,4 +65,20 @@ func ServeMetrics(ctx context.Context, addr string) (func(), error) {
 		}
 	}()
 	return func() { once.Do(func() { close(done) }); <-stopped }, nil
+}
+
+// MetricsHandler keeps operational endpoints on the private metrics port.
+// Readiness is supplied by the process; liveness never probes dependencies.
+func MetricsHandler(ready func() bool) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
+	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if ready == nil || !ready() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	return mux
 }

@@ -3,10 +3,13 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/postman17/gophprofile/internal/resilience"
 )
 
 const (
@@ -25,10 +28,15 @@ const (
 )
 
 type Config struct {
-	MetricsAddr string
-	HTTPAddr    string
-	DatabaseURL string
-	MaxFileSize int64
+	RateLimitRPS          float64
+	RateLimitBurst        int
+	Resilience            resilience.Options
+	KafkaAutoCreateTopics bool
+	MigrateOnStart        bool
+	MetricsAddr           string
+	HTTPAddr              string
+	DatabaseURL           string
+	MaxFileSize           int64
 
 	KafkaBrokers       []string
 	KafkaTopicUploaded string
@@ -46,6 +54,43 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	rateRPS, err := strconv.ParseFloat(getenv("RATE_LIMIT_RPS", "50"), 64)
+	if err != nil || math.IsNaN(rateRPS) || math.IsInf(rateRPS, 0) || rateRPS < 0 {
+		return Config{}, errors.New("config: RATE_LIMIT_RPS must be a finite non-negative number")
+	}
+	rateBurst, err := getenvInt64("RATE_LIMIT_BURST", 100)
+	if err != nil {
+		return Config{}, err
+	}
+	if rateBurst < 1 || rateBurst > 1000000 {
+		return Config{}, errors.New("config: RATE_LIMIT_BURST must be between 1 and 1000000")
+	}
+	failures, err := strconv.ParseUint(getenv("CIRCUIT_BREAKER_FAILURES", "5"), 10, 32)
+	if err != nil {
+		return Config{}, fmt.Errorf("config: CIRCUIT_BREAKER_FAILURES: %w", err)
+	}
+	if failures < 1 || failures > 1000000 {
+		return Config{}, errors.New("config: CIRCUIT_BREAKER_FAILURES must be between 1 and 1000000")
+	}
+	openTimeout, err := getenvDuration("CIRCUIT_BREAKER_OPEN_TIMEOUT", 30*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	dependencyTimeout, err := getenvDuration("DEPENDENCY_TIMEOUT", 10*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	if openTimeout <= 0 || dependencyTimeout <= 0 {
+		return Config{}, errors.New("config: CIRCUIT_BREAKER_OPEN_TIMEOUT and DEPENDENCY_TIMEOUT must be positive")
+	}
+	migrateOnStart, err := getenvBool("MIGRATE_ON_START", true)
+	if err != nil {
+		return Config{}, err
+	}
+	kafkaAutoCreateTopics, err := getenvBool("KAFKA_AUTO_CREATE_TOPICS", true)
+	if err != nil {
+		return Config{}, err
+	}
 	maxFileSize, err := getenvInt64("MAX_FILE_SIZE", DefaultMaxFileSize)
 	if err != nil {
 		return Config{}, err
@@ -60,10 +105,15 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
-		MetricsAddr: getenv("METRICS_ADDR", ":9090"),
-		HTTPAddr:    getenv("HTTP_ADDR", DefaultHTTPAddr),
-		DatabaseURL: getenv("DATABASE_URL", ""),
-		MaxFileSize: maxFileSize,
+		RateLimitRPS:          rateRPS,
+		RateLimitBurst:        int(rateBurst),
+		Resilience:            resilience.Options{Failures: failures, OpenTimeout: openTimeout, CallTimeout: dependencyTimeout},
+		MigrateOnStart:        migrateOnStart,
+		KafkaAutoCreateTopics: kafkaAutoCreateTopics,
+		MetricsAddr:           getenv("METRICS_ADDR", ":9090"),
+		HTTPAddr:              getenv("HTTP_ADDR", DefaultHTTPAddr),
+		DatabaseURL:           getenv("DATABASE_URL", ""),
+		MaxFileSize:           maxFileSize,
 
 		KafkaBrokers:       getenvList("KAFKA_BROKERS", nil),
 		KafkaTopicUploaded: getenv("KAFKA_TOPIC_UPLOADED", DefaultKafkaTopicUploaded),
@@ -158,4 +208,13 @@ func getenvList(key string, def []string) []string {
 		}
 	}
 	return out
+}
+
+func getenvBool(key string, def bool) (bool, error) {
+	value := getenv(key, strconv.FormatBool(def))
+	result, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("config: parse %s=%q as boolean: %w", key, value, err)
+	}
+	return result, nil
 }

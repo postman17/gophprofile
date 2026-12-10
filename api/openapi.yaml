@@ -1,0 +1,845 @@
+openapi: 3.0.3
+info:
+  title: Gophprofile API
+  version: 1.0.0
+  description: 'Avatar upload, asynchronous thumbnail processing and download. X-User-ID
+    is a trusted identity header, not authentication. Metrics/worker probes use a
+    private port. Business HTTP routes use a per-process token bucket (defaults: 50
+    requests/s, burst 100). Dependency failures and open circuits return 503; probes
+    are exempt from rate limits.'
+servers:
+- url: http://localhost:3200
+  description: Docker Compose
+- url: https://avatars.example.com
+  description: Kubernetes Ingress example
+paths:
+  /api/v1/avatars:
+    post:
+      operationId: uploadAvatar
+      summary: Upload an avatar and enqueue thumbnail generation
+      parameters:
+      - $ref: '#/components/parameters/UserHeader'
+      responses:
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: File or request body exceeds configured limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SizeError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependency unavailable or its circuit is open
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '201':
+          description: Original stored; thumbnails queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Avatar'
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: JPEG, PNG and WebP input. MAX_FILE_SIZE defaults to 10485760 bytes.
+        HTTP request size also includes multipart overhead. Processing is asynchronous.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+            encoding:
+              file:
+                contentType: image/jpeg, image/png, image/webp
+  /api/v1/avatars/{avatar_id}:
+    get:
+      operationId: getAvatar
+      summary: Download an avatar
+      parameters:
+      - $ref: '#/components/parameters/AvatarID'
+      - $ref: '#/components/parameters/Size'
+      - $ref: '#/components/parameters/Format'
+      responses:
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Avatar not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Thumbnails are still processing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported output format
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependency unavailable or its circuit is open
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Image bytes (original or thumbnail)
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteAvatar
+      summary: Soft-delete an avatar; enqueue object deletion
+      parameters:
+      - $ref: '#/components/parameters/AvatarID'
+      - $ref: '#/components/parameters/UserHeader'
+      responses:
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Avatar belongs to another user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Avatar not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Deleted; object cleanup is asynchronous
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependency unavailable or its circuit is open
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/avatars/{avatar_id}/metadata:
+    get:
+      operationId: getAvatarMetadata
+      summary: Get avatar metadata and processing status
+      parameters:
+      - $ref: '#/components/parameters/AvatarID'
+      responses:
+        '404':
+          description: Avatar not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AvatarMetadata'
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependency unavailable or its circuit is open
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: Invalid input, including a malformed UUID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/users/{user_id}/avatar:
+    get:
+      operationId: getUserAvatar
+      summary: Download the latest active avatar for a user
+      parameters:
+      - $ref: '#/components/parameters/UserID'
+      - $ref: '#/components/parameters/Size'
+      - $ref: '#/components/parameters/Format'
+      responses:
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Avatar not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Thumbnails are still processing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported output format
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependency unavailable or its circuit is open
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Image bytes (original or thumbnail)
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: deleteUserAvatar
+      summary: Delete the latest active avatar for a user
+      parameters:
+      - $ref: '#/components/parameters/UserID'
+      - $ref: '#/components/parameters/UserHeader'
+      responses:
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Avatar belongs to another user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Avatar not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '204':
+          description: Deleted; object cleanup is asynchronous
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependency unavailable or its circuit is open
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/users/{user_id}/avatars:
+    get:
+      operationId: listUserAvatars
+      summary: List active avatars for a user
+      parameters:
+      - $ref: '#/components/parameters/UserID'
+      responses:
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '200':
+          description: Avatar list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AvatarList'
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependency unavailable or its circuit is open
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /health:
+    get:
+      operationId: health
+      summary: Check dependencies (DB, S3, Kafka)
+      description: API readiness also fails during shutdown. On the private worker
+        port, /readyz reports active Kafka partition assignment instead.
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Dependency unavailable or shutting down
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /readyz:
+    get:
+      operationId: readiness
+      summary: Check dependencies (DB, S3, Kafka)
+      description: API readiness also fails during shutdown. On the private worker
+        port, /readyz reports active Kafka partition assignment instead.
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Dependency unavailable or shutting down
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /livez:
+    get:
+      operationId: liveness
+      summary: Process liveness; independent of DB/S3/Kafka availability
+      responses:
+        '200':
+          description: Alive (empty body)
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus metrics on the private port only
+      servers:
+      - url: http://localhost:9090
+      responses:
+        '200':
+          description: Prometheus exposition
+          content:
+            text/plain:
+              schema:
+                type: string
+  /:
+    get:
+      operationId: home
+      summary: Redirect to upload form
+      responses:
+        '302':
+          description: Upload form
+          headers:
+            Location:
+              schema:
+                type: string
+                example: /web/upload
+  /web/upload:
+    get:
+      operationId: uploadForm
+      summary: HTML upload form
+      parameters:
+      - name: user_id
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: HTML
+          content:
+            text/html:
+              schema:
+                type: string
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: webUpload
+      summary: Upload from HTML form
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              - user_id
+              properties:
+                file:
+                  type: string
+                  format: binary
+                user_id:
+                  type: string
+      responses:
+        '303':
+          description: Redirect to gallery
+          headers:
+            Location:
+              schema:
+                type: string
+        '400':
+          description: HTML error (framework body limit errors can be JSON)
+        '413':
+          description: HTML error (framework body limit errors can be JSON)
+        '500':
+          description: HTML error (framework body limit errors can be JSON)
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dependency unavailable; HTML error
+  /web/gallery/{user_id}:
+    get:
+      operationId: gallery
+      summary: HTML user gallery
+      parameters:
+      - $ref: '#/components/parameters/UserID'
+      responses:
+        '200':
+          description: HTML gallery
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          description: HTML input error
+        '500':
+          description: HTML internal error
+        '429':
+          description: Per-process request budget exhausted
+          headers:
+            Retry-After:
+              description: Seconds before retrying
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /openapi.yaml:
+    get:
+      operationId: openapi
+      summary: OpenAPI document bundled with the binary
+      responses:
+        '200':
+          description: OpenAPI YAML
+          content:
+            application/yaml:
+              schema:
+                type: string
+components:
+  parameters:
+    AvatarID:
+      name: avatar_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserID:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    UserHeader:
+      name: X-User-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+      description: Caller identity supplied by a trusted gateway. The application
+        does not authenticate this header.
+    Size:
+      name: size
+      in: query
+      schema:
+        type: string
+        enum:
+        - original
+        - 100x100
+        - 300x300
+        default: original
+    Format:
+      name: format
+      in: query
+      schema:
+        type: string
+        enum:
+        - jpeg
+        - jpg
+        - png
+      description: Omit to preserve stored MIME (including WebP). Re-encoding supports
+        only JPEG and PNG.
+  schemas:
+    Avatar:
+      type: object
+      required:
+      - id
+      - user_id
+      - url
+      - status
+      - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+        url:
+          type: string
+        status:
+          type: string
+          enum:
+          - processing
+        created_at:
+          type: string
+          format: date-time
+    AvatarMetadata:
+      type: object
+      required:
+      - id
+      - user_id
+      - created_at
+      - file_name
+      - mime_type
+      - size
+      - dimensions
+      - etag
+      - thumbnails
+      - upload_status
+      - processing_status
+      - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        file_name:
+          type: string
+        mime_type:
+          type: string
+          enum:
+          - image/jpeg
+          - image/png
+          - image/webp
+        size:
+          type: integer
+          format: int64
+        dimensions:
+          type: object
+          required:
+          - width
+          - height
+          properties:
+            width:
+              type: integer
+            height:
+              type: integer
+        etag:
+          type: string
+        thumbnails:
+          type: array
+          items:
+            type: object
+            required:
+            - size
+            - url
+            properties:
+              size:
+                type: string
+                enum:
+                - 100x100
+                - 300x300
+              url:
+                type: string
+        upload_status:
+          type: string
+          enum:
+          - uploaded
+          - deleted
+        processing_status:
+          type: string
+          enum:
+          - pending
+          - processing
+          - completed
+          - failed
+        updated_at:
+          type: string
+          format: date-time
+    AvatarList:
+      type: object
+      required:
+      - user_id
+      - avatars
+      properties:
+        user_id:
+          type: string
+        avatars:
+          type: array
+          items:
+            $ref: '#/components/schemas/AvatarMetadata'
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: string
+        details:
+          type: string
+    SizeError:
+      type: object
+      required:
+      - error
+      - max_size
+      properties:
+        error:
+          type: string
+        max_size:
+          type: integer
+          format: int64
+    Health:
+      type: object
+      required:
+      - status
+      - components
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          - degraded
+        components:
+          type: object
+          additionalProperties:
+            type: string

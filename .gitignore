@@ -3,3 +3,12 @@ coverage.out
 coverage.html
 .env
 .DS_Store
+
+# Local deployment secrets and build artifacts
+secrets.env
+values-local*.yaml
+deploy/kubernetes/secret.local.yaml
+*.tgz
+.venv/
+
+__pycache__/

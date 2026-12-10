@@ -152,6 +152,12 @@ func (h *AvatarHandler) writeImage(c *echo.Context, img *service.Image) error {
 
 func (h *AvatarHandler) writeError(c *echo.Context, err error) error {
 	switch {
+	case errors.Is(err, models.ErrInvalidInput):
+		return c.JSON(http.StatusBadRequest, models.ErrorResponse{Error: "Invalid input"})
+	case errors.Is(err, models.ErrDependencyUnavailable):
+		h.logger.ErrorContext(c.Request().Context(), "dependency unavailable", "error", err)
+		c.Response().Header().Set("Retry-After", "1")
+		return c.JSON(http.StatusServiceUnavailable, models.ErrorResponse{Error: "Service temporarily unavailable"})
 	case errors.Is(err, models.ErrNotFound):
 		return c.JSON(http.StatusNotFound, models.ErrorResponse{Error: "Avatar not found"})
 	case errors.Is(err, models.ErrForbidden):

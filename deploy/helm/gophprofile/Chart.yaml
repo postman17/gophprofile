@@ -1,0 +1,7 @@
+apiVersion: v2
+name: gophprofile
+description: Avatar API and Kafka worker with migrations, autoscaling and monitoring
+type: application
+version: 0.1.0
+appVersion: iter13
+kubeVersion: '>=1.25.0-0'

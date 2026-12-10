@@ -1,0 +1,16 @@
+{{- range $component, $settings := dict "server" .Values.server "worker" .Values.worker }}
+{{- if $settings.disruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "gophprofile.fullname" $ }}-{{ $component }}
+  labels: {{ include "gophprofile.labels" $ | nindent 4 }}
+spec:
+  minAvailable: {{ $settings.disruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "gophprofile.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+{{- end }}
+{{- end }}
